@@ -8,7 +8,8 @@ use std::slice;
 use std::sync::Arc;
 
 use crate::{
-    Location, Section, add_offset, field, invalid, read_exact_at, u32_at, u64_at, unsupported,
+    EntryPath, Location, Section, add_offset, field, invalid, read_exact_at, u32_at, u64_at,
+    unsupported,
 };
 
 const ITSP_LEN: usize = 0x54;
@@ -162,7 +163,7 @@ pub struct Entry<'a> {
 impl fmt::Debug for Entry<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Entry")
-            .field("path", &self.path())
+            .field("path", &self.path().as_bytes())
             .field("len", &self.len())
             .finish_non_exhaustive()
     }
@@ -177,10 +178,10 @@ impl<'a> Entry<'a> {
         }
     }
 
-    /// Archive path bytes. Synthesized directories use a prefix of a stored path.
-    pub fn path(&self) -> &'a [u8] {
+    /// The archive path. Synthesized directories use a prefix of a stored path.
+    pub fn path(&self) -> EntryPath<'a> {
         let record = self.record();
-        &record.path[..record.path_len]
+        EntryPath::from_bytes(&record.path[..record.path_len])
     }
 
     /// Uncompressed size in bytes.
@@ -194,12 +195,12 @@ impl<'a> Entry<'a> {
 
     /// Directories are identified by a trailing slash.
     pub fn is_dir(&self) -> bool {
-        self.path().ends_with(b"/")
+        self.path().as_bytes().ends_with(b"/")
     }
 
     /// Internal paths begin with `/#` or `/$`, or lack a leading slash.
     pub fn is_internal(&self) -> bool {
-        match self.path() {
+        match self.path().as_bytes() {
             [b'/', b'#' | b'$', ..] => true,
             [b'/', ..] => false,
             _ => true,

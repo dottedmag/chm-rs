@@ -21,7 +21,7 @@ impl From<&Entry<'_>> for EntryKind {
     fn from(entry: &Entry<'_>) -> Self {
         if !entry.is_internal() {
             Self::Normal
-        } else if entry.path().starts_with(b"/") {
+        } else if entry.path().as_bytes().starts_with(b"/") {
             Self::Special
         } else {
             Self::Metadata
@@ -51,7 +51,7 @@ impl Archive for Chm {
         self.entry(path).and_then(|entry| {
             let location = entry.location()?;
             Some(Resolved {
-                path: String::from_utf8_lossy(entry.path()).into_owned(),
+                path: String::from_utf8_lossy(entry.path().as_bytes()).into_owned(),
                 offset: location.offset,
                 len: entry.len(),
                 section: match location.section {
@@ -81,7 +81,7 @@ impl Archive for Chm {
                 .filter(|entry| entry.location().is_some() && filter.matches(entry))
                 .try_for_each(|entry| {
                     listing.0.push((
-                        String::from_utf8_lossy(entry.path()).into_owned(),
+                        String::from_utf8_lossy(entry.path().as_bytes()).into_owned(),
                         (&entry).into(),
                         entry.is_dir(),
                     ));
@@ -190,6 +190,33 @@ fn opens_the_exact_entry_during_traversal() {
 }
 
 #[test]
+fn entry_paths_preserve_bytes_when_borrowed_and_owned() {
+    let name = b"/name?.txt";
+    let mut bytes = fixture::archive_with_stored_entries(&[("/name?.txt", b"body")]);
+    let offset = bytes
+        .windows(name.len())
+        .position(|window| window == name)
+        .unwrap();
+    bytes[offset + 5] = 0xff;
+
+    let archive = Chm::new(Cursor::new(&bytes)).unwrap();
+    let expected = crate::EntryPath::from_bytes(b"/name\xff.txt");
+    let path = archive.entry(expected).unwrap().path();
+    assert_eq!(path, expected);
+    let owned = path.to_path_buf();
+    assert_eq!(owned.as_path(), expected);
+    assert_eq!(archive.entry(&owned).unwrap().path(), expected);
+
+    drop(archive);
+    let reopened = Chm::new(Cursor::new(bytes)).unwrap();
+    assert_eq!(
+        reopened.entry(owned.as_path()).unwrap().path().as_bytes(),
+        b"/name\xff.txt"
+    );
+    assert_eq!(owned.into_bytes(), b"/name\xff.txt");
+}
+
+#[test]
 fn resolves_owned_ids_to_exact_entries() {
     let source = fixture::case_colliding_archive();
     let archive = Chm::new(Cursor::new(&source)).unwrap();
@@ -201,7 +228,10 @@ fn resolves_owned_ids_to_exact_entries() {
     assert_eq!(ids.len(), 3);
 
     let archive = Box::new(archive);
-    assert_eq!(archive.entry_by_id(&ids[0]).unwrap().path(), b"/");
+    assert_eq!(
+        archive.entry_by_id(&ids[0]).unwrap().path().as_bytes(),
+        b"/"
+    );
     for (id, expected) in ids[1..].iter().zip([b"first".as_slice(), b"second"]) {
         let entry = archive.entry_by_id(id).unwrap();
         let mut bytes = Vec::new();
@@ -255,7 +285,9 @@ fn children_can_outlive_the_prefix() {
             .unwrap()
     };
     assert_eq!(
-        children.map(|entry| entry.path()).collect::<Vec<_>>(),
+        children
+            .map(|entry| entry.path().as_bytes())
+            .collect::<Vec<_>>(),
         [
             b"/guide/art/".as_slice(),
             b"/guide/chapter.bin",
@@ -271,15 +303,15 @@ fn navigates_children_from_a_directory_entry() {
     let mut children = guide.children().unwrap();
 
     let art = children.next().unwrap();
-    assert_eq!(art.path(), b"/guide/art/");
+    assert_eq!(art.path().as_bytes(), b"/guide/art/");
     let mut artwork = art.children().unwrap();
     let cover = artwork.next().unwrap();
-    assert_eq!(cover.path(), b"/guide/art/cover.bin");
+    assert_eq!(cover.path().as_bytes(), b"/guide/art/cover.bin");
     assert!(cover.children().is_none());
     assert!(artwork.next().is_none());
 
     let chapter = children.next().unwrap();
-    assert_eq!(chapter.path(), b"/guide/chapter.bin");
+    assert_eq!(chapter.path().as_bytes(), b"/guide/chapter.bin");
     assert!(chapter.children().is_none());
 }
 
@@ -287,19 +319,19 @@ fn navigates_children_from_a_directory_entry() {
 fn walks_implicit_directories_and_metadata_from_the_root() {
     let archive = Chm::new(Cursor::new(fixture::implicit_directory_archive())).unwrap();
     let root = archive.root_entry();
-    assert_eq!(root.path(), b"/");
+    assert_eq!(root.path().as_bytes(), b"/");
     assert!(root.is_dir());
     assert_eq!(archive.entry("/").unwrap().path(), root.path());
 
     let guide = archive.entry("/GUIDE/").unwrap();
     let part = archive.entry("/guide/part/").unwrap();
-    assert_eq!(guide.path(), b"/Guide/");
-    assert_eq!(part.path(), b"/GUIDE/part/");
+    assert_eq!(guide.path().as_bytes(), b"/Guide/");
+    assert_eq!(part.path().as_bytes(), b"/GUIDE/part/");
     assert_eq!(
         guide
             .children()
             .unwrap()
-            .map(|entry| entry.path())
+            .map(|entry| entry.path().as_bytes())
             .collect::<Vec<_>>(),
         [b"/GUIDE/part/".as_slice(), b"/guide/Appendix.txt"]
     );
@@ -314,7 +346,7 @@ fn walks_implicit_directories_and_metadata_from_the_root() {
     let paths = archive
         .root_entry()
         .children_tree()
-        .map(|entry| entry.path())
+        .map(|entry| entry.path().as_bytes())
         .collect::<Vec<_>>();
     assert_eq!(
         paths,

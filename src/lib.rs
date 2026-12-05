@@ -20,7 +20,7 @@
 //!     if !entry.is_dir() && !entry.is_internal() {
 //!         let mut reader = archive.open_entry(&entry)?;
 //!         let bytes = io::copy(&mut reader, &mut io::sink())?;
-//!         println!("{}: {bytes} bytes", String::from_utf8_lossy(entry.path()));
+//!         println!("{}: {bytes} bytes", String::from_utf8_lossy(entry.path().as_bytes()));
 //!     }
 //! }
 //! # Ok(())
@@ -29,6 +29,7 @@
 
 mod compression;
 mod directory;
+mod entry_path;
 mod fts;
 
 use std::fmt;
@@ -40,6 +41,7 @@ use std::{ptr, sync::Mutex};
 use compression::Compression;
 use directory::Directory;
 pub use directory::{Children, Entry, EntryId};
+pub use entry_path::{EntryPath, EntryPathBuf};
 pub use fts::{SearchHit, SearchMode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
