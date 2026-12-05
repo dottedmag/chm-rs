@@ -1,5 +1,4 @@
-//! Read stored and LZX-compressed entries from Microsoft Compiled HTML Help
-//! (CHM) archives.
+//! Read Microsoft Compiled HTML Help (CHM) archives.
 //!
 //! # Quick start
 //!
