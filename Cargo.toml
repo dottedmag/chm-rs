@@ -1,0 +1,18 @@
+[package]
+name = "chm-rs"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Read Microsoft Compiled HTML Help (CHM) archives in Rust"
+repository = "https://github.com/dottedmag/chm-rs"
+readme = "README.md"
+keywords = ["chm"]
+
+[workspace]
+members = ["parity-tests"]
+
+[dependencies]
+lzxd = "0.2.7"
+
+[dev-dependencies]
+tempfile = "3"
