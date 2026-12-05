@@ -13,6 +13,7 @@ const PMGL_LEN: usize = 0x14;
 const NO_PAGE: u32 = u32::MAX;
 
 pub(super) struct Directory {
+    identity: Arc<()>,
     entries: Vec<EntryRecord>,
     lookup: HashMap<(usize, Box<[u8]>), usize>,
 }
@@ -28,6 +29,7 @@ impl fmt::Debug for Directory {
 impl Directory {
     fn new(stored: Vec<StoredEntry>) -> Self {
         let mut directory = Self {
+            identity: Arc::new(()),
             entries: vec![EntryRecord {
                 path: Arc::from(b"/".as_slice()),
                 path_len: 1,
@@ -98,10 +100,14 @@ impl Directory {
         Some(self.entry_at(index))
     }
 
+    pub(super) fn entry_by_id(&self, id: &EntryId) -> Option<Entry<'_>> {
+        Arc::ptr_eq(&self.identity, &id.archive).then(|| self.entry_at(id.index))
+    }
+
     fn entry_at(&self, index: usize) -> Entry<'_> {
         Entry {
             directory: self,
-            record: &self.entries[index],
+            index,
         }
     }
 }
@@ -134,10 +140,20 @@ struct EntryRecord {
     children: Vec<usize>,
 }
 
+/// An owned identifier for an entry in one open archive.
+///
+/// Resolve it with [`Chm::entry_by_id`](crate::Chm::entry_by_id). The ID can
+/// outlive the archive without keeping it open.
+#[derive(Clone, Debug)]
+pub struct EntryId {
+    archive: Arc<()>,
+    index: usize,
+}
+
 /// A file, directory, or internal entry borrowed from the archive index.
 pub struct Entry<'a> {
     pub(super) directory: &'a Directory,
-    record: &'a EntryRecord,
+    index: usize,
 }
 
 impl fmt::Debug for Entry<'_> {
@@ -150,9 +166,18 @@ impl fmt::Debug for Entry<'_> {
 }
 
 impl<'a> Entry<'a> {
+    /// An owned identifier for this exact entry, including when paths collide.
+    pub fn id(&self) -> EntryId {
+        EntryId {
+            archive: Arc::clone(&self.directory.identity),
+            index: self.index,
+        }
+    }
+
     /// Archive path bytes. Synthesized directories use a prefix of a stored path.
     pub fn path(&self) -> &'a [u8] {
-        &self.record.path[..self.record.path_len]
+        let record = self.record();
+        &record.path[..record.path_len]
     }
 
     /// Uncompressed size in bytes.
@@ -183,24 +208,22 @@ impl<'a> Entry<'a> {
     pub fn children(&self) -> Option<Children<'a>> {
         self.is_dir().then(|| Children {
             directory: self.directory,
-            entries: self.record.children.iter(),
+            entries: self.record().children.iter(),
         })
     }
 
     /// Walk this entry and its descendants in depth-first order.
     pub fn children_tree(&self) -> impl Iterator<Item = Entry<'a>> + use<'a> {
         let directory = self.directory;
-        let root = Entry {
-            directory,
-            record: self.record,
-        };
-        let mut levels = vec![self.record.children.iter()];
+        let root = directory.entry_at(self.index);
+        let mut levels = vec![self.record().children.iter()];
         std::iter::once(root).chain(std::iter::from_fn(move || {
             while let Some(children) = levels.last_mut() {
                 if let Some(&index) = children.next() {
                     let entry = directory.entry_at(index);
-                    if !entry.record.children.is_empty() {
-                        levels.push(entry.record.children.iter());
+                    let children = &entry.record().children;
+                    if !children.is_empty() {
+                        levels.push(children.iter());
                     }
                     return Some(entry);
                 }
@@ -211,7 +234,11 @@ impl<'a> Entry<'a> {
     }
 
     pub(super) fn location(&self) -> Option<Location> {
-        self.record.location
+        self.record().location
+    }
+
+    fn record(&self) -> &'a EntryRecord {
+        &self.directory.entries[self.index]
     }
 }
 

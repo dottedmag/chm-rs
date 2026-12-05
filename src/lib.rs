@@ -36,7 +36,7 @@ use std::{ptr, sync::Mutex};
 
 use compression::Compression;
 use directory::Directory;
-pub use directory::{Children, Entry};
+pub use directory::{Children, Entry, EntryId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Section {
@@ -104,6 +104,13 @@ impl<R: Read + Seek> Chm<R> {
     /// Directory paths include their trailing slash.
     pub fn entry(&self, path: impl AsRef<[u8]>) -> Option<Entry<'_>> {
         self.directory.entry(path)
+    }
+
+    /// Look up the exact entry identified by [`Entry::id`].
+    ///
+    /// An ID from another archive instance returns `None`.
+    pub fn entry_by_id(&self, id: &EntryId) -> Option<Entry<'_>> {
+        self.directory.entry_by_id(id)
     }
 
     /// The root directory, synthesized if the archive omits its record.

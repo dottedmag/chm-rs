@@ -186,6 +186,35 @@ fn opens_the_exact_entry_during_traversal() {
 }
 
 #[test]
+fn resolves_owned_ids_to_exact_entries() {
+    let source = fixture::case_colliding_archive();
+    let archive = Chm::new(Cursor::new(&source)).unwrap();
+    let ids = archive
+        .root_entry()
+        .children_tree()
+        .map(|entry| entry.id())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 3);
+
+    let archive = Box::new(archive);
+    assert_eq!(archive.entry_by_id(&ids[0]).unwrap().path(), b"/");
+    for (id, expected) in ids[1..].iter().zip([b"first".as_slice(), b"second"]) {
+        let entry = archive.entry_by_id(id).unwrap();
+        let mut bytes = Vec::new();
+        archive
+            .open_entry(&entry)
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, expected);
+    }
+
+    drop(archive);
+    let reopened = Chm::new(Cursor::new(&source)).unwrap();
+    assert!(reopened.entry_by_id(&ids[1]).is_none());
+}
+
+#[test]
 fn interleaves_reads_from_two_compressed_entries() {
     let archive = Chm::new(Cursor::new(indexed_archive())).unwrap();
     let chapter = archive.entry("/guide/chapter.bin").unwrap();
