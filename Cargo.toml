@@ -2,7 +2,7 @@
 name = "chm-rs"
 version = "0.2.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "Apache-2.0 OR LGPL-2.1-or-later"
 description = "Read Microsoft Compiled HTML Help (CHM) archives in Rust"
 repository = "https://github.com/dottedmag/chm-rs"
 readme = "README.md"

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Mikhail Gusarov
+// SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+
 //! Synthetic ITSF v3 archives with the directory and LZX layout seen in the
 //! sample archives. All paths and payloads are generated here, apart from the
 //! format's standard metadata names.

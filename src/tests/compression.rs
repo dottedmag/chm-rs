@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Mikhail Gusarov
+// SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+
 use std::io::ErrorKind::{InvalidData, UnexpectedEof, Unsupported};
 use std::io::{self, Cursor, Read, Seek, Write};
 use std::ops::Range;

@@ -4,4 +4,7 @@ A Rust library for reading Microsoft Compiled HTML Help (CHM) archives.
 
 ## License
 
-`chm-rs` is licensed under [Apache-2.0](LICENSE).
+Copyright © 2026 Mikhail Gusarov.
+
+You may use `chm-rs` under either [Apache-2.0](LICENSE) or
+[LGPL-2.1-or-later](COPYING.LESSER).

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Mikhail Gusarov
+// SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
+
 #[path = "../../src/tests/contract.rs"]
 mod contract;
 #[allow(dead_code)] // Only the Rust suite uses some of the shared fixtures.
