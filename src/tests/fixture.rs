@@ -36,6 +36,14 @@ pub(super) fn uncompressed_archive() -> Vec<u8> {
     archive.finish(None)
 }
 
+pub(super) fn archive_with_stored_entries(entries: &[(&'static str, &[u8])]) -> Vec<u8> {
+    let mut archive = Archive::default();
+    for &(path, data) in entries {
+        archive.add_stored(path, data);
+    }
+    archive.finish(None)
+}
+
 pub(super) fn archive_with_listing_data(data: &[u8], count: u16) -> Vec<u8> {
     let mut archive = uncompressed_archive();
     let mut page = Page::new(b"PMGL", &[0, NO_PAGE, NO_PAGE]);

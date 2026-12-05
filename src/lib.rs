@@ -29,6 +29,7 @@
 
 mod compression;
 mod directory;
+mod fts;
 
 use std::fmt;
 use std::fs::File;
@@ -39,6 +40,7 @@ use std::{ptr, sync::Mutex};
 use compression::Compression;
 use directory::Directory;
 pub use directory::{Children, Entry, EntryId};
+pub use fts::{SearchHit, SearchMode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Section {
