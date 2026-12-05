@@ -3,9 +3,9 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Take};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Take};
 
-use crate::{ArchiveFile, Chm, field, invalid, read_exact_at, u32_at, unsupported};
+use crate::{ArchiveFile, Chm, field, invalid, read_exact_at, read_string_at, u32_at, unsupported};
 
 const INDEX_FIELDS_LEN: usize = 0x32;
 const TOPIC_LEN: usize = 16;
@@ -126,7 +126,7 @@ impl<R: Read + Seek> ArchiveFile<R> {
                 )?;
                 let title_offset = u32_at(&record, 4)?;
                 let title = (title_offset != u32::MAX)
-                    .then(|| read_string(&mut strings, u64::from(title_offset)))
+                    .then(|| read_string_at(&mut strings, u64::from(title_offset)))
                     .transpose()?;
 
                 let mut url_record = [0; URL_TABLE_RECORD_LEN];
@@ -136,7 +136,7 @@ impl<R: Read + Seek> ArchiveFile<R> {
                     &mut url_record,
                 )?;
                 let url_offset = u64::from(u32_at(&url_record, 8)?) + URL_STRING_HEADER_LEN;
-                let url = read_string(&mut url_strings, url_offset)?;
+                let url = read_string_at(&mut url_strings, url_offset)?;
                 Ok(SearchHit { title, url })
             })
             .collect::<io::Result<_>>()
@@ -403,14 +403,4 @@ impl<R: Read> Bits<R> {
         }
         Ok(value)
     }
-}
-
-fn read_string(source: &mut (impl BufRead + Seek), offset: u64) -> io::Result<Vec<u8>> {
-    source.seek(SeekFrom::Start(offset))?;
-    let mut data = Vec::new();
-    source.read_until(0, &mut data)?;
-    if data.pop() != Some(0) {
-        return Err(invalid("unterminated CHM full-text result string"));
-    }
-    Ok(data)
 }

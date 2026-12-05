@@ -7,6 +7,7 @@ mod contract;
 mod fixture;
 mod format;
 mod fts;
+mod metadata;
 
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use std::ops::ControlFlow;

@@ -32,11 +32,13 @@ mod compression;
 mod directory;
 mod entry_path;
 mod fts;
+mod metadata;
+mod windows;
 
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::{ptr, sync::Mutex};
 
@@ -45,6 +47,7 @@ use directory::Directory;
 pub use directory::{Children, Entry, EntryId};
 pub use entry_path::{EntryPath, EntryPathBuf};
 pub use fts::{SearchHit, SearchMode};
+pub use metadata::{Metadata, WindowRect, WindowSettings};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Section {
@@ -332,6 +335,16 @@ fn add_offset(base: u64, offset: u64) -> io::Result<u64> {
 fn read_exact_at(source: &mut (impl Read + Seek), offset: u64, buf: &mut [u8]) -> io::Result<()> {
     source.seek(SeekFrom::Start(offset))?;
     source.read_exact(buf)
+}
+
+fn read_string_at(source: &mut (impl BufRead + Seek), offset: u64) -> io::Result<Vec<u8>> {
+    source.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    source.read_until(0, &mut bytes)?;
+    if bytes.pop() != Some(0) {
+        return Err(invalid("unterminated CHM string"));
+    }
+    Ok(bytes)
 }
 
 fn field<const N: usize>(data: &[u8], offset: usize) -> io::Result<[u8; N]> {
