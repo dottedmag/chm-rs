@@ -13,10 +13,10 @@ use super::fixture::{
 };
 
 fn stored_entry_range(bytes: &[u8], path: &str) -> Range<usize> {
-    let archive = Chm::new(Cursor::new(bytes)).unwrap();
+    let archive = Chm::from_source(Cursor::new(bytes)).unwrap();
     let location = archive.entry(path).unwrap().location().unwrap();
     assert_eq!(location.section, Section::Uncompressed);
-    let start = archive.data.lock().unwrap().data_offset + location.offset;
+    let start = archive.files[0].data.lock().unwrap().data_offset + location.offset;
     start as usize..(start + location.len) as usize
 }
 
@@ -25,7 +25,7 @@ fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
 }
 
 fn read_error(bytes: Vec<u8>) -> io::Error {
-    let archive = Chm::new(Cursor::new(bytes)).unwrap();
+    let archive = Chm::from_source(Cursor::new(bytes)).unwrap();
     let entry = archive.entry("/short.bin").unwrap();
     archive
         .open_entry(&entry)
@@ -46,7 +46,7 @@ fn reads_lzxc_v1_with_all_window_sizes_and_four_byte_offsets() {
         write_u32(&mut bytes[reset.clone()], 0, 3);
         write_u32(&mut bytes[reset], 8, 4);
 
-        let archive = Chm::new(Cursor::new(bytes)).unwrap();
+        let archive = Chm::from_source(Cursor::new(bytes)).unwrap();
         let entry = archive.entry("/short.bin").unwrap();
         let mut decoded = Vec::new();
         archive
@@ -90,7 +90,7 @@ fn reads_four_byte_reset_offsets_across_frames() {
         write_u32(table, 0x28 + index * 4, offset);
     }
 
-    let archive = Chm::new(Cursor::new(bytes)).unwrap();
+    let archive = Chm::from_source(Cursor::new(bytes)).unwrap();
     let chapter = archive.entry("/guide/chapter.bin").unwrap();
     let mut output = [0; 8];
     archive
@@ -175,7 +175,7 @@ fn rejects_invalid_lzx_reset_tables_and_entry_ranges() {
 #[test]
 fn returns_a_partial_read_before_a_bad_lzx_frame() {
     fn check_read(source: impl Read + Seek) {
-        let archive = Chm::new(source).unwrap();
+        let archive = Chm::from_source(source).unwrap();
         let chapter = archive.entry("/guide/chapter.bin").unwrap();
         let mut reader = archive.open_entry(&chapter).unwrap();
         let mut output = [0xff; 8];
@@ -210,7 +210,7 @@ fn reports_a_reset_table_truncated_after_opening() {
     let reset = stored_entry_range(&bytes, RESET_TABLE);
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&bytes).unwrap();
-    let archive = Chm::new(file.try_clone().unwrap()).unwrap();
+    let archive = Chm::from_source(file.try_clone().unwrap()).unwrap();
 
     file.set_len((reset.start + 0x28 + 2) as u64).unwrap();
     let entry = archive.entry("/short.bin").unwrap();

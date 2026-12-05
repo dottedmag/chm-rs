@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mikhail Gusarov
 // SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
 
+mod collection;
 mod compression;
 mod contract;
 mod fixture;
@@ -110,7 +111,7 @@ impl Archive for Chm {
 
 #[test]
 fn entry_reader_seeks_within_a_compressed_object() {
-    let archive = Chm::new(Cursor::new(indexed_archive())).unwrap();
+    let archive = Chm::from_source(Cursor::new(indexed_archive())).unwrap();
     let chapter = archive.entry("/guide/chapter.bin").unwrap();
     let mut entry = archive.open_entry(&chapter).unwrap();
     assert_eq!(
@@ -143,7 +144,7 @@ fn entry_reader_seeks_within_a_compressed_object() {
 
 #[test]
 fn reads_itsf_v2_with_implicit_data_offset() {
-    let archive = Chm::new(Cursor::new(fixture::uncompressed_v2_archive())).unwrap();
+    let archive = Chm::from_source(Cursor::new(fixture::uncompressed_v2_archive())).unwrap();
     let entry = archive.entry("/payload.bin").unwrap();
     let mut output = [0; 16];
     archive
@@ -156,7 +157,7 @@ fn reads_itsf_v2_with_implicit_data_offset() {
 
 #[test]
 fn reads_an_unpadded_final_lzx_frame() {
-    let archive = Chm::new(Cursor::new(fixture::short_lzx_archive())).unwrap();
+    let archive = Chm::from_source(Cursor::new(fixture::short_lzx_archive())).unwrap();
     let entry = archive.entry("/short.bin").unwrap();
     let mut output = Vec::new();
     archive
@@ -169,8 +170,8 @@ fn reads_an_unpadded_final_lzx_frame() {
 
 #[test]
 fn opens_the_exact_entry_during_traversal() {
-    let archive = Chm::new(Cursor::new(fixture::case_colliding_archive())).unwrap();
-    let other = Chm::new(Cursor::new(fixture::case_colliding_archive())).unwrap();
+    let archive = Chm::from_source(Cursor::new(fixture::case_colliding_archive())).unwrap();
+    let other = Chm::from_source(Cursor::new(fixture::case_colliding_archive())).unwrap();
 
     let mut contents = Vec::new();
     for entry in archive.root_entry().children().unwrap() {
@@ -199,7 +200,7 @@ fn entry_paths_preserve_bytes_when_borrowed_and_owned() {
         .unwrap();
     bytes[offset + 5] = 0xff;
 
-    let archive = Chm::new(Cursor::new(&bytes)).unwrap();
+    let archive = Chm::from_source(Cursor::new(&bytes)).unwrap();
     let expected = crate::EntryPath::from_bytes(b"/name\xff.txt");
     let path = archive.entry(expected).unwrap().path();
     assert_eq!(path, expected);
@@ -208,7 +209,7 @@ fn entry_paths_preserve_bytes_when_borrowed_and_owned() {
     assert_eq!(archive.entry(&owned).unwrap().path(), expected);
 
     drop(archive);
-    let reopened = Chm::new(Cursor::new(bytes)).unwrap();
+    let reopened = Chm::from_source(Cursor::new(bytes)).unwrap();
     assert_eq!(
         reopened.entry(owned.as_path()).unwrap().path().as_bytes(),
         b"/name\xff.txt"
@@ -219,7 +220,7 @@ fn entry_paths_preserve_bytes_when_borrowed_and_owned() {
 #[test]
 fn resolves_owned_ids_to_exact_entries() {
     let source = fixture::case_colliding_archive();
-    let archive = Chm::new(Cursor::new(&source)).unwrap();
+    let archive = Chm::from_source(Cursor::new(&source)).unwrap();
     let ids = archive
         .root_entry()
         .children_tree()
@@ -244,13 +245,13 @@ fn resolves_owned_ids_to_exact_entries() {
     }
 
     drop(archive);
-    let reopened = Chm::new(Cursor::new(&source)).unwrap();
+    let reopened = Chm::from_source(Cursor::new(&source)).unwrap();
     assert!(reopened.entry_by_id(&ids[1]).is_none());
 }
 
 #[test]
 fn interleaves_reads_from_two_compressed_entries() {
-    let archive = Chm::new(Cursor::new(indexed_archive())).unwrap();
+    let archive = Chm::from_source(Cursor::new(indexed_archive())).unwrap();
     let chapter = archive.entry("/guide/chapter.bin").unwrap();
     let readme = archive.entry("/readme.txt").unwrap();
     let mut chapter = archive.open_entry(&chapter).unwrap();
@@ -275,7 +276,7 @@ fn interleaves_reads_from_two_compressed_entries() {
 
 #[test]
 fn children_can_outlive_the_prefix() {
-    let archive = Chm::new(Cursor::new(indexed_archive())).unwrap();
+    let archive = Chm::from_source(Cursor::new(indexed_archive())).unwrap();
     let children = {
         let prefix = String::from("/GuIdE/");
         archive
@@ -298,7 +299,7 @@ fn children_can_outlive_the_prefix() {
 
 #[test]
 fn navigates_children_from_a_directory_entry() {
-    let archive = Chm::new(Cursor::new(indexed_archive())).unwrap();
+    let archive = Chm::from_source(Cursor::new(indexed_archive())).unwrap();
     let guide = archive.entry("/guide/").unwrap();
     let mut children = guide.children().unwrap();
 
@@ -317,7 +318,7 @@ fn navigates_children_from_a_directory_entry() {
 
 #[test]
 fn walks_implicit_directories_and_metadata_from_the_root() {
-    let archive = Chm::new(Cursor::new(fixture::implicit_directory_archive())).unwrap();
+    let archive = Chm::from_source(Cursor::new(fixture::implicit_directory_archive())).unwrap();
     let root = archive.root_entry();
     assert_eq!(root.path().as_bytes(), b"/");
     assert!(root.is_dir());
@@ -367,9 +368,9 @@ fn walks_implicit_directories_and_metadata_from_the_root() {
 fn detects_a_stored_entry_truncated_after_opening() {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&uncompressed_archive()).unwrap();
-    let archive = Chm::new(file.try_clone().unwrap()).unwrap();
+    let archive = Chm::from_source(file.try_clone().unwrap()).unwrap();
     let entry = archive.entry("/payload.bin").unwrap();
-    let data_offset = archive.data.lock().unwrap().data_offset;
+    let data_offset = archive.files[0].data.lock().unwrap().data_offset;
     file.set_len(data_offset + entry.location().unwrap().offset + 4)
         .unwrap();
 

@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Take};
 
-use crate::{Chm, field, invalid, read_exact_at, u32_at, unsupported};
+use crate::{ArchiveFile, Chm, field, invalid, read_exact_at, u32_at, unsupported};
 
 const INDEX_FIELDS_LEN: usize = 0x32;
 const TOPIC_LEN: usize = 16;
@@ -39,6 +39,7 @@ impl<R: Read + Seek> Chm<R> {
     ///
     /// Returns one hit per matching topic in topic table order. Returns
     /// `Ok(None)` if the index is empty or a required index stream is missing.
+    /// With multiple files, searches the last file with a complete index.
     ///
     /// # Errors
     ///
@@ -47,6 +48,22 @@ impl<R: Read + Seek> Chm<R> {
     pub fn search(
         &self,
         query: impl AsRef<[u8]>,
+        mode: SearchMode,
+        titles_only: bool,
+    ) -> io::Result<Option<Vec<SearchHit>>> {
+        for file in self.files.iter().rev() {
+            if let Some(hits) = file.search(query.as_ref(), mode, titles_only)? {
+                return Ok(Some(hits));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl<R: Read + Seek> ArchiveFile<R> {
+    fn search(
+        &self,
+        query: &[u8],
         mode: SearchMode,
         titles_only: bool,
     ) -> io::Result<Option<Vec<SearchHit>>> {
@@ -63,22 +80,21 @@ impl<R: Read + Seek> Chm<R> {
             Some(strings),
             Some(url_table),
             Some(url_strings),
-        ] = paths.map(|path| self.entry(path))
+        ] = paths.map(|path| self.internal_entry(path))
         else {
             return Ok(None);
         };
-        if index.is_empty() {
+        if index.len == 0 {
             return Ok(None);
         }
 
-        let mut nodes = BufReader::new(self.open_entry(&index)?);
-        let header = IndexHeader::read(&mut nodes, index.len())?;
-        let query = query.as_ref();
+        let mut nodes = BufReader::new(self.reader(index));
+        let header = IndexHeader::read(&mut nodes, index.len)?;
         if query.is_empty() {
             return Ok(Some(Vec::new()));
         }
 
-        let postings = BufReader::new(self.open_entry(&index)?);
+        let postings = BufReader::new(self.reader(index));
         let mut matching: Vec<_> = header
             .matching_topics(
                 nodes,
@@ -86,7 +102,7 @@ impl<R: Read + Seek> Chm<R> {
                 &query.to_ascii_lowercase(),
                 mode,
                 titles_only,
-                topics.len() / TOPIC_LEN as u64,
+                topics.len / TOPIC_LEN as u64,
             )?
             .into_iter()
             .collect();
@@ -95,10 +111,10 @@ impl<R: Read + Seek> Chm<R> {
             return Ok(Some(Vec::new()));
         }
 
-        let mut topics = self.open_entry(&topics)?;
-        let mut strings = BufReader::new(self.open_entry(&strings)?);
-        let mut url_table = self.open_entry(&url_table)?;
-        let mut url_strings = BufReader::new(self.open_entry(&url_strings)?);
+        let mut topics = self.reader(topics);
+        let mut strings = BufReader::new(self.reader(strings));
+        let mut url_table = self.reader(url_table);
+        let mut url_strings = BufReader::new(self.reader(url_strings));
         matching
             .into_iter()
             .map(|topic| {

@@ -128,7 +128,7 @@ fn rejects_invalid_archive_headers_and_page_links() {
     for &(offset, value, kind, message) in faults {
         let mut bytes = uncompressed_archive();
         bytes[offset..offset + value.len()].copy_from_slice(value);
-        let error = Chm::new(Cursor::new(bytes)).unwrap_err();
+        let error = Chm::from_source(Cursor::new(bytes)).unwrap_err();
         assert_eq!(error.kind(), kind, "{message} at {offset:#x}");
         assert_eq!(error.to_string(), message, "field at {offset:#x}");
     }
@@ -136,7 +136,7 @@ fn rejects_invalid_archive_headers_and_page_links() {
     let mut bytes = uncompressed_archive();
     bytes.truncate(0x5c);
     assert_eq!(
-        Chm::new(Cursor::new(bytes)).unwrap_err().kind(),
+        Chm::from_source(Cursor::new(bytes)).unwrap_err().kind(),
         UnexpectedEof
     );
 }
@@ -155,18 +155,18 @@ fn rejects_invalid_directory_records_and_integers() {
     ];
     for &(data, count, message) in faults {
         let bytes = archive_with_listing_data(data, count);
-        let error = Chm::new(Cursor::new(bytes)).unwrap_err();
+        let error = Chm::from_source(Cursor::new(bytes)).unwrap_err();
         assert_eq!(error.kind(), InvalidData);
         assert_eq!(error.to_string(), message);
     }
 
     let bytes = archive_with_entry_range(0, u64::MAX, 1);
-    let error = Chm::new(Cursor::new(bytes)).unwrap_err();
+    let error = Chm::from_source(Cursor::new(bytes)).unwrap_err();
     assert_eq!(error.kind(), InvalidData);
     assert_eq!(error.to_string(), "CHM offset overflow");
 
     let bytes = archive_with_listing_data(b"\x90\x80\x80\x80\x00", 1);
-    let error = Chm::new(Cursor::new(bytes)).unwrap_err();
+    let error = Chm::from_source(Cursor::new(bytes)).unwrap_err();
     assert_eq!(error.kind(), InvalidData);
     let expected = if usize::BITS < 64 {
         "invalid CHM path length"
@@ -191,7 +191,7 @@ fn rejects_truncated_fixed_width_fields() {
 
 #[test]
 fn rejects_reads_from_an_unsupported_storage_section() {
-    let archive = Chm::new(Cursor::new(archive_with_entry_range(2, 0, 4))).unwrap();
+    let archive = Chm::from_source(Cursor::new(archive_with_entry_range(2, 0, 4))).unwrap();
     let entry = archive.entry("/entry.bin").unwrap();
     let mut reader = archive.open_entry(&entry).unwrap();
     let mut bytes = [0xff; 4];
@@ -202,7 +202,7 @@ fn rejects_reads_from_an_unsupported_storage_section() {
 
 #[test]
 fn detects_a_stored_entry_extending_past_the_archive() {
-    let archive = Chm::new(Cursor::new(archive_with_entry_range(
+    let archive = Chm::from_source(Cursor::new(archive_with_entry_range(
         0,
         PAYLOAD.len() as u64 - 4,
         8,
@@ -221,7 +221,7 @@ fn detects_a_stored_entry_extending_past_the_archive() {
 
 #[test]
 fn reports_empty_entries_and_formats_archive_state() {
-    let archive = Chm::new(Cursor::new(uncompressed_archive())).unwrap();
+    let archive = Chm::from_source(Cursor::new(uncompressed_archive())).unwrap();
     let root = archive.root_entry();
     let empty = archive.entry("/zero").unwrap();
     let payload = archive.entry("/payload.bin").unwrap();
@@ -242,7 +242,7 @@ fn reports_empty_entries_and_formats_archive_state() {
 fn file_backed_reader_rejects_directories_and_seek_overflow() {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&uncompressed_archive()).unwrap();
-    let archive = Chm::new(file).unwrap();
+    let archive = Chm::from_source(file).unwrap();
     assert_eq!(
         archive
             .open_entry(&archive.root_entry())
@@ -264,10 +264,10 @@ fn file_backed_reader_rejects_directories_and_seek_overflow() {
 fn reports_poisoned_reader_state_as_an_io_error() {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&uncompressed_archive()).unwrap();
-    let archive = Chm::new(file).unwrap();
+    let archive = Chm::from_source(file).unwrap();
     let entry = archive.entry("/payload.bin").unwrap();
     let panic = std::panic::catch_unwind(|| {
-        let _state = archive.data.lock().unwrap();
+        let _state = archive.files[0].data.lock().unwrap();
         panic!("simulated panic while holding the archive read lock");
     });
     assert!(panic.is_err());

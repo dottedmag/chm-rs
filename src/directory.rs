@@ -31,7 +31,17 @@ impl fmt::Debug for Directory {
 }
 
 impl Directory {
-    fn new(stored: Vec<StoredEntry>) -> Self {
+    pub(super) fn new(mut stored: Vec<StoredEntry>, source_count: usize) -> Self {
+        if source_count > 1 {
+            let owners: HashMap<_, _> = stored
+                .iter()
+                .map(|entry| (entry.path.to_ascii_lowercase(), entry.location.source))
+                .collect();
+            // Keep duplicate records from the winning source, as for a single file.
+            stored.retain(|entry| {
+                owners.get(&entry.path.to_ascii_lowercase()) == Some(&entry.location.source)
+            });
+        }
         let mut directory = Self {
             identity: Arc::new(()),
             entries: vec![EntryRecord {
@@ -131,9 +141,17 @@ fn components(path: &[u8]) -> impl Iterator<Item = &[u8]> {
         })
 }
 
-struct StoredEntry {
-    path: Arc<[u8]>,
-    location: Location,
+pub(super) struct StoredEntry {
+    pub(super) path: Arc<[u8]>,
+    pub(super) location: Location,
+}
+
+pub(super) fn is_internal_path(path: &[u8]) -> bool {
+    match path {
+        [b'/', b'#' | b'$', ..] => true,
+        [b'/', ..] => false,
+        _ => true,
+    }
 }
 
 struct EntryRecord {
@@ -200,11 +218,7 @@ impl<'a> Entry<'a> {
 
     /// Internal paths begin with `/#` or `/$`, or lack a leading slash.
     pub fn is_internal(&self) -> bool {
-        match self.path().as_bytes() {
-            [b'/', b'#' | b'$', ..] => true,
-            [b'/', ..] => false,
-            _ => true,
-        }
+        is_internal_path(self.path().as_bytes())
     }
 
     /// List immediate children in order of first appearance in the archive.
@@ -273,7 +287,8 @@ impl<'a> Iterator for Children<'a> {
 pub(super) fn parse(
     source: &mut (impl Read + Seek),
     file_len: u64,
-) -> io::Result<(u64, Directory)> {
+    source_index: usize,
+) -> io::Result<(u64, Vec<StoredEntry>)> {
     let mut header = [0; 0x60];
     read_exact_at(source, 0, &mut header[..0x58])?;
     if &header[..4] != b"ITSF" {
@@ -327,13 +342,17 @@ pub(super) fn parse(
         }
         let page_offset = dir_offset + ITSP_LEN as u64 + u64::from(index) * page_len as u64;
         read_exact_at(source, page_offset, &mut page)?;
-        parse_listing(&page, &mut entries)?;
+        parse_listing(&page, source_index, &mut entries)?;
         index = u32_at(&page, 0x10)?;
     }
-    Ok((data_offset, Directory::new(entries)))
+    Ok((data_offset, entries))
 }
 
-fn parse_listing(page: &[u8], entries: &mut Vec<StoredEntry>) -> io::Result<()> {
+fn parse_listing(
+    page: &[u8],
+    source_index: usize,
+    entries: &mut Vec<StoredEntry>,
+) -> io::Result<()> {
     if &page[..4] != b"PMGL" {
         return Err(invalid("missing PMGL directory page signature"));
     }
@@ -366,6 +385,7 @@ fn parse_listing(page: &[u8], entries: &mut Vec<StoredEntry>) -> io::Result<()> 
         entries.push(StoredEntry {
             path: path.into(),
             location: Location {
+                source: source_index,
                 section,
                 offset,
                 len,

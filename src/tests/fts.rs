@@ -125,7 +125,8 @@ fn reads_a_single_leaf_with_a_frequently_used_word_in_an_untitled_topic() {
     push_node(&mut index, Some(0), &leaf);
     index.extend(posting);
 
-    let archive = archive_with_documents(&index, None, &[(None, b"alpha.htm")]);
+    let archive =
+        Chm::from_source(source_with_documents(&index, None, &[(None, b"alpha.htm")])).unwrap();
     let actual = archive.search("alpha", SearchMode::Exact, false).unwrap();
     assert_eq!(
         actual.unwrap(),
@@ -178,19 +179,42 @@ fn rejects_truncated_postings() {
     assert!(archive.search(b"alpine", SearchMode::Exact, false).is_err());
 }
 
+#[test]
+fn selects_a_complete_index_and_keeps_its_tables_together() {
+    let index = index();
+    let original_documents = DOCUMENTS.map(|(title, url)| (Some(title), url));
+    let mut other_documents = original_documents;
+    other_documents[0] = (Some(b"Other title"), b"other.htm");
+
+    let original = source_with_documents(&index, None, &original_documents);
+    let partial = source_with_documents(&index, Some("/#URLSTR"), &other_documents);
+    let archive = Chm::from_sources([original.clone(), partial]).unwrap();
+    assert_hits(&archive, b"alpha", SearchMode::Exact, false, &[0, 1, 4]);
+
+    let complete = source_with_documents(&index, None, &other_documents);
+    let archive = Chm::from_sources([original, complete]).unwrap();
+    let hits = archive
+        .search(b"alpha", SearchMode::Exact, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hits[0].url, b"other.htm");
+    assert_eq!(hits[0].title.as_deref(), Some(b"Other title".as_slice()));
+}
+
 fn archive(index: &[u8], missing: Option<&str>) -> TestArchive {
-    archive_with_documents(
+    Chm::from_source(source_with_documents(
         index,
         missing,
         &DOCUMENTS.map(|(title, url)| (Some(title), url)),
-    )
+    ))
+    .unwrap()
 }
 
-fn archive_with_documents(
+fn source_with_documents(
     index: &[u8],
     missing: Option<&str>,
     documents: &[(Option<&[u8]>, &[u8])],
-) -> TestArchive {
+) -> Cursor<Vec<u8>> {
     let mut topics = Vec::new();
     let mut strings = vec![0];
     let mut url_table = Vec::new();
@@ -226,7 +250,7 @@ fn archive_with_documents(
     .into_iter()
     .filter(|(path, _)| Some(*path) != missing)
     .collect();
-    Chm::new(Cursor::new(archive_with_stored_entries(&entries))).unwrap()
+    Cursor::new(archive_with_stored_entries(&entries))
 }
 
 const NODE_SIZE: usize = 0x1000;

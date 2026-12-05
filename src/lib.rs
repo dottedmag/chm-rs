@@ -10,6 +10,7 @@
 //!
 //! Start at [`Chm::root_entry`]. [`Entry::children`] lists immediate children
 //! and [`Entry::children_tree`] walks the whole subtree.
+//! Use [`Chm::open_files`] when a help archive has companion files to index together.
 //!
 //! ```no_run
 //! # fn main() -> std::io::Result<()> {
@@ -32,6 +33,7 @@ mod directory;
 mod entry_path;
 mod fts;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -53,14 +55,20 @@ enum Section {
 
 #[derive(Clone, Copy, Debug)]
 struct Location {
+    source: usize,
     section: Section,
     offset: u64,
     len: u64,
 }
 
-/// A CHM archive with a directory indexed at construction and entry data read on demand.
+/// One or more CHM files with a shared directory and entry data read on demand.
 pub struct Chm<R = File> {
     directory: Directory,
+    files: Vec<ArchiveFile<R>>,
+}
+
+struct ArchiveFile<R> {
+    internal: HashMap<Box<[u8]>, Location>,
     data: Mutex<ArchiveData<R>>,
 }
 
@@ -75,6 +83,7 @@ impl<R> fmt::Debug for Chm<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Chm")
             .field("directory", &self.directory)
+            .field("file_count", &self.files.len())
             .finish_non_exhaustive()
     }
 }
@@ -82,7 +91,19 @@ impl<R> fmt::Debug for Chm<R> {
 impl Chm<File> {
     /// Open a CHM file and index its directory.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        Self::new(File::open(path)?)
+        Self::open_files([path])
+    }
+
+    /// Open an ordered list of CHM files as a single archive.
+    ///
+    /// Paths shared by multiple files resolve to the last file in the list.
+    /// Directory traversal combines children from all files.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the list is empty or any file cannot be opened or indexed.
+    pub fn open_files<P: AsRef<Path>>(paths: impl IntoIterator<Item = P>) -> io::Result<Self> {
+        Self::index_sources(paths.into_iter().map(File::open))
     }
 }
 
@@ -92,18 +113,52 @@ impl<R: Read + Seek> Chm<R> {
     /// # Errors
     ///
     /// Unsupported ITSF versions produce [`io::ErrorKind::Unsupported`].
-    pub fn new(mut source: R) -> io::Result<Self> {
-        let file_len = source.seek(SeekFrom::End(0))?;
-        let (data_offset, directory) = directory::parse(&mut source, file_len)?;
-        Ok(Self {
-            directory,
-            data: Mutex::new(ArchiveData {
-                source,
-                data_offset,
-                data_len: file_len - data_offset,
-                compression: None,
-            }),
-        })
+    pub fn from_source(source: R) -> io::Result<Self> {
+        Self::from_sources([source])
+    }
+
+    /// Index one or more CHM sources ordered as in [`Chm::open_files`].
+    ///
+    /// The directory of each source is read starting at byte zero. An empty
+    /// list returns [`io::ErrorKind::InvalidInput`].
+    pub fn from_sources(sources: impl IntoIterator<Item = R>) -> io::Result<Self> {
+        Self::index_sources(sources.into_iter().map(Ok))
+    }
+
+    fn index_sources(sources: impl IntoIterator<Item = io::Result<R>>) -> io::Result<Self> {
+        let mut files = Vec::new();
+        let mut entries = Vec::new();
+        for source in sources {
+            let mut source = source?;
+            let file_len = source.seek(SeekFrom::End(0))?;
+            let (data_offset, mut stored) = directory::parse(&mut source, file_len, files.len())?;
+            let mut internal = HashMap::new();
+            for entry in &stored {
+                if directory::is_internal_path(&entry.path) {
+                    internal
+                        .entry(entry.path.to_ascii_lowercase().into_boxed_slice())
+                        .or_insert(entry.location);
+                }
+            }
+            files.push(ArchiveFile {
+                internal,
+                data: Mutex::new(ArchiveData {
+                    source,
+                    data_offset,
+                    data_len: file_len - data_offset,
+                    compression: None,
+                }),
+            });
+            entries.append(&mut stored);
+        }
+        if files.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "no CHM sources",
+            ));
+        }
+        let directory = Directory::new(entries, files.len());
+        Ok(Self { directory, files })
     }
 
     /// Look up a full archive path, using ASCII case-insensitive comparison.
@@ -142,18 +197,30 @@ impl<R: Read + Seek> Chm<R> {
             .location()
             .filter(|_| !entry.is_dir())
             .ok_or_else(|| io::Error::from(io::ErrorKind::IsADirectory))?;
-        Ok(EntryReader {
-            archive: self,
+        Ok(self.files[location.source].reader(location))
+    }
+}
+
+impl<R> ArchiveFile<R> {
+    fn internal_entry(&self, path: &str) -> Option<Location> {
+        self.internal
+            .get(path.to_ascii_lowercase().as_bytes())
+            .copied()
+    }
+
+    fn reader(&self, location: Location) -> EntryReader<'_, R> {
+        EntryReader {
+            file: self,
             location,
             pos: 0,
-        })
+        }
     }
 }
 
 impl<R: Read + Seek> ArchiveData<R> {
     fn read(
         &mut self,
-        directory: &Directory,
+        file: &ArchiveFile<R>,
         location: Location,
         offset: u64,
         buffer: &mut [u8],
@@ -181,8 +248,7 @@ impl<R: Read + Seek> ArchiveData<R> {
             }
             Section::MsCompressed => {
                 if self.compression.is_none() {
-                    let metadata = compression::METADATA
-                        .map(|name| directory.entry(name).and_then(|entry| entry.location()));
+                    let metadata = compression::METADATA.map(|name| file.internal_entry(name));
                     self.compression = Some(Compression::new(
                         &mut self.source,
                         self.data_offset,
@@ -205,13 +271,13 @@ impl<R: Read + Seek> ArchiveData<R> {
 
 /// A reader bounded by one archive entry. The entry's first byte is at seek offset zero.
 ///
-/// Readers have independent positions. Reads through the same archive share its
+/// Readers have independent positions. Entries from the same file share its
 /// source and decompression cache.
 ///
 /// If the backing source ends before a stored entry does, reading returns
 /// [`io::ErrorKind::UnexpectedEof`].
 pub struct EntryReader<'a, R> {
-    archive: &'a Chm<R>,
+    file: &'a ArchiveFile<R>,
     location: Location,
     pos: u64,
 }
@@ -228,11 +294,11 @@ impl<R> fmt::Debug for EntryReader<'_, R> {
 impl<R: Read + Seek> Read for EntryReader<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let len = self
-            .archive
+            .file
             .data
             .lock()
             .map_err(|_| io::Error::other("CHM reader state poisoned"))?
-            .read(&self.archive.directory, self.location, self.pos, buffer)?;
+            .read(self.file, self.location, self.pos, buffer)?;
         self.pos += len as u64;
         Ok(len)
     }
